@@ -7,7 +7,7 @@ export async function onRequestPost({ request, env }) {
   const { table, id, fields } = await request.json();
   if (!ALLOWED.includes(table) || !fields || typeof fields !== 'object')
     return new Response('Not allowed', { status: 400 });
-  const base = `https://api.airtable.com/v0/${env.AIRTABLE_BASE}/${encodeURIComponent(table)}`;
+  const base = `https://api.airtable.com/v0/${env.AIRTABLE_BASE || "apphz0vNUvTytAToB"}/${encodeURIComponent(table)}`;
   const r = await fetch(id ? `${base}/${id}` : base, {
     method: id ? 'PATCH' : 'POST',
     headers: { Authorization: `Bearer ${env.AIRTABLE_TOKEN}`, 'content-type': 'application/json' },

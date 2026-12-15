@@ -9,7 +9,7 @@ const TTL = 1800; // seconds. The Refresh button bypasses this.
 async function fetchTable(env, name) {
   let out = [], offset = '';
   do {
-    const url = `https://api.airtable.com/v0/${env.AIRTABLE_BASE}/${encodeURIComponent(name)}?pageSize=100${offset ? '&offset=' + offset : ''}`;
+    const url = `https://api.airtable.com/v0/${env.AIRTABLE_BASE || "apphz0vNUvTytAToB"}/${encodeURIComponent(name)}?pageSize=100${offset ? '&offset=' + offset : ''}`;
     const r = await fetch(url, { headers: { Authorization: `Bearer ${env.AIRTABLE_TOKEN}` } });
     if (!r.ok) throw new Error(`${name}: ${r.status}`);
     const j = await r.json();
