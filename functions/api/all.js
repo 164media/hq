@@ -30,7 +30,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
     if (hit) return hit;
   }
   try {
-    const entries = await Promise.all(Object.entries(TABLES).map(async ([k, n]) => [k, await fetchTable(env, n)]));
+    const entries = await Promise.all(Object.entries(TABLES).map(async ([k, n]) => [k, k === 'requests' ? await fetchTable(env, n).catch(() => []) : await fetchTable(env, n)]));
     const body = JSON.stringify({ at: new Date().toISOString(), ...Object.fromEntries(entries) });
     const res = new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': `private, max-age=${TTL}` } });
     await cache.put(key, res.clone());
