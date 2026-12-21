@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const TABS = [['overview','Overview'],['areas','Areas and goals'],['pipeline','Pipeline'],['tasks','Tasks'],['clients','Clients'],['renewals','Renewals'],['content','Content calendar'],['weekly','Weekly review']];
+const TABS = [['overview','Overview'],['needs','Needs you'],['areas','Areas and goals'],['pipeline','Pipeline'],['tasks','Tasks'],['clients','Clients'],['renewals','Renewals'],['content','Content calendar'],['weekly','Weekly review']];
 const STAGES = ['Lead','Contacted','Replied','Free site in progress','Preview sent','Paying client','Lost'];
 const TSTAT = ['To do','In progress','Waiting','Done'];
 let D = null, view = {}, err = '';
@@ -25,20 +25,28 @@ async function save(table, id, fields) {
 }
 function patchLocal(list, id, f) { const x = D[list].find(r => r.id === id); if (x) Object.assign(x, f); }
 
+async function freshRequests() {
+  if (!D || Date.now() - (view.rq || 0) < 20000) return;
+  view.rq = Date.now();
+  try { const r = await fetch('/api/requests'); if (r.ok) { const j = await r.json(); if (j.requests) { D.requests = j.requests; render(); } } } catch (e) {}
+}
 function render() {
   const route = (location.hash || '#overview').slice(1).split('/');
   const tab = route[0];
-  $('#nav').innerHTML = '<div class="logo">164 <b>•</b> HQ</div>' + TABS.map(([k, n]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${n}</a>`).join('');
+  const nq = D ? (D.requests || []).filter(queued).length : 0;
+  $('#nav').innerHTML = '<div class="logo">164 <b>•</b> HQ</div>' + TABS.map(([k, n]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${n}${k === 'needs' && nq ? ` <span class="t o">${nq}</span>` : ''}</a>`).join('');
   const m = $('#main');
   if (!D) { m.innerHTML = `<div class="err">${esc(err || 'Loading…')}</div>`; return; }
-  const fn = { overview, areas, pipeline, tasks, clients, renewals, content, weekly }[tab] || overview;
+  const fn = { overview, needs, areas, pipeline, tasks, clients, renewals, content, weekly }[tab] || overview;
   m.innerHTML = (err ? `<div class="err">${esc(err)}</div>` : '') + fn(route[1]);
   bind();
+  if (tab === 'needs' || tab === 'overview') freshRequests();
 }
 
 function head(title, extra = '') {
   return `<div class="top"><div><h1>${title}</h1><div class="sub">Updated ${new Date(D.at).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</div></div><div>${extra}<button class="ghost" data-act="refresh">Refresh</button></div></div>`;
 }
+const queued = r => r.Status === 'Needs you' || r.Status === 'New';
 const open = t => t['Status'] !== 'Done';
 function overview() {
   const t = D.tasks, cl = D.clients, pl = D.pipeline;
@@ -55,9 +63,31 @@ function overview() {
   <div class="c"><div class="l">All clients and free sites</div><div class="k">${cl.length}</div><div class="l">${cl.filter(c => c.Status === 'Free site' || c.Status === 'Free trial months').length} on free terms</div></div>
   <div class="c"><div class="l">Leads contacted this week</div><div class="k">${contacted}</div><div class="l">${pl.length} leads in total</div></div>
   <div class="c"><div class="l">Overdue tasks</div><div class="k" style="color:${late.length ? 'var(--warn)' : 'inherit'}">${late.length}</div><div class="l">${t.filter(open).length} open in all</div></div></div>
+  ${(D.requests || []).filter(queued).length ? `<div class="c" style="margin-top:14px;border-left:4px solid var(--warn)"><b>${(D.requests || []).filter(queued).length} waiting in <a href="#needs">Needs you</a></b></div>` : ''}
   <div class="grid g2" style="margin-top:14px"><div class="c"><h2>Needs Nathan</h2>${mine.slice(0, 8).map(x => `<div class="r"><span>${esc(x.Task)}</span><span class="t ${x.Due && x.Due < today() ? 'o' : ''}">${x.Due ? fmt(x.Due) : x.Status}</span></div>`).join('') || '<div class="empty">Nothing waiting on you.</div>'}<p class="sub"><a href="#tasks">See all tasks</a></p></div>
   <div style="display:grid;gap:14px"><div class="c"><h2>Coming up</h2>${soon.map(r => `<div class="r"><span>${esc(r.Item)}</span><span class="t w">${fmt(r['Renewal date'])}</span></div>`).join('') || '<div class="empty">No renewals in the next 60 days.</div>'}</div>
   <div class="c"><h2>Pipeline</h2><div class="grid g4" style="gap:8px">${['Lead', 'Contacted', 'Replied', 'Free site in progress'].map(s => `<div style="background:var(--cr);border-radius:8px;padding:10px"><b>${stage(s)}</b><div class="l">${s}</div></div>`).join('')}</div></div></div></div>`;
+}
+
+const NEEDS_BTN = {
+  'Free site application': [['Accept','Approved','o'],['Hold','Held','ghost'],['Decline','Declined','ghost']],
+  'Free audit': [['Accept','Approved','o'],['Hold','Held','ghost'],['Decline','Declined','ghost']],
+  'Preview to approve': [['Approve preview','Approved','o'],['Needs changes','Held','ghost']],
+  'Edit request': [['Approve change','Approved','o'],['Not a small change','Held','ghost']],
+  'Monthly item': [['Approve','Approved','o'],['Hold','Held','ghost']],
+  'Intake': [['Start the build','Approved','o'],['Hold','Held','ghost']],
+  'Contact': [['Done','Done','o'],['Hold','Held','ghost']]
+};
+function needs() {
+  const q = (D.requests || []).filter(queued).sort((a, b) => (b.Received || '').localeCompare(a.Received || ''));
+  const when = r => r.Received ? new Date(r.Received).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const card = r => `<div class="c" style="margin-bottom:12px"><div class="top" style="margin:0"><div><h2 style="margin:0">${esc(r.Business || r.Name || r.Summary)}</h2><div class="sub">${esc(r.Type || '')} · ${when(r)}${r.Town ? ' · ' + esc(r.Town) : ''}</div></div></div>
+    <div class="r"><span>${esc(r.Name || '')}</span><span>${r.Phone ? `<a href="https://wa.me/${esc(String(r.Phone).replace(/\D/g, '').replace(/^0/, '44'))}" target="_blank" rel="noopener">${esc(r.Phone)}</a>` : ''} ${r.Email ? `<a href="mailto:${esc(r.Email)}">${esc(r.Email)}</a>` : ''}</span></div>
+    ${r.Link ? `<p><a href="${esc(r.Link)}" target="_blank" rel="noopener">Open link to check</a></p>` : ''}
+    ${r.Draft ? `<details open><summary><b>Prepared by Claude</b></summary><pre style="white-space:pre-wrap;font:inherit">${esc(r.Draft)}</pre></details>` : ''}
+    <details><summary>Everything they sent</summary><pre style="white-space:pre-wrap;font:inherit">${esc(r.Details || '')}</pre></details>
+    <div class="filters" style="margin-top:10px">${(NEEDS_BTN[r.Type] || NEEDS_BTN.Contact).map(([l, st, cls]) => `<button class="${cls}" data-req="${r.id}" data-to="${st}">${l}</button>`).join('')}</div></div>`;
+  return head('Needs you') + (q.map(card).join('') || '<div class="c"><div class="empty">Nothing waiting on you. New applications, previews and changes appear here.</div></div>');
 }
 function areas() {
   return head('Areas and goals') + `<div class="grid g3">${D.areas.map(a => {
@@ -125,6 +155,10 @@ function bind() {
     const id = s.dataset.stage; patchLocal('pipeline', id, { Stage: s.value }); render();
     const f = { Stage: s.value }; if (s.value === 'Contacted') { f['Last contacted'] = today(); patchLocal('pipeline', id, f); }
     await save('Pipeline', id, f);
+  });
+  document.querySelectorAll('[data-req]').forEach(b => b.onclick = async () => {
+    const id = b.dataset.req, st = b.dataset.to; patchLocal('requests', id, { Status: st }); render();
+    await save('Requests', id, { Status: st });
   });
   document.querySelectorAll('[data-tstat]').forEach(s => s.onchange = async () => { const id = s.dataset.tstat; patchLocal('tasks', id, { Status: s.value }); render(); await save('Tasks', id, { Status: s.value }); });
   document.querySelectorAll('[data-pf]').forEach(i => i.onchange = i.oninput = () => { view.pf = view.pf || { priority: '', town: '', q: '' }; view.pf[i.dataset.pf] = i.value; if (i.tagName === 'INPUT') { clearTimeout(view.t); view.t = setTimeout(() => { render(); const q = document.querySelector('[data-pf=q]'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); } else render(); });

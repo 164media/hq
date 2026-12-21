@@ -2,7 +2,7 @@
 const TABLES = {
   areas: 'Areas', tasks: 'Tasks', pipeline: 'Pipeline', clients: 'Clients',
   work: 'Monthly work', results: 'Results', content: 'Content calendar',
-  renewals: 'Renewals', weekly: 'Weekly review', money: 'Money'
+  renewals: 'Renewals', weekly: 'Weekly review', money: 'Money', requests: 'Requests'
 };
 const TTL = 1800; // seconds. The Refresh button bypasses this.
 
