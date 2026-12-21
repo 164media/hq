@@ -1,5 +1,5 @@
 // POST /api/write {table, id?, fields}  -> update (id given) or create a record. Only allow-listed tables.
-const ALLOWED = ['Tasks', 'Pipeline', 'Clients', 'Renewals', 'Content calendar', 'Weekly review', 'Monthly work', 'Money', 'Areas'];
+const ALLOWED = ['Tasks', 'Pipeline', 'Clients', 'Renewals', 'Content calendar', 'Weekly review', 'Monthly work', 'Money', 'Areas', 'Requests'];
 
 export async function onRequestPost({ request, env }) {
   if (env.REQUIRE_ACCESS === '1' && !request.headers.get('Cf-Access-Jwt-Assertion'))
