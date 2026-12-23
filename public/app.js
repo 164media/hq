@@ -34,7 +34,7 @@ function render() {
   const route = (location.hash || '#overview').slice(1).split('/');
   const tab = route[0];
   const nq = D ? (D.requests || []).filter(queued).length : 0;
-  $('#nav').innerHTML = '<div class="logo">164 <b>•</b> HQ</div>' + TABS.map(([k, n]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${n}${k === 'needs' && nq ? ` <span class="t o">${nq}</span>` : ''}</a>`).join('');
+  $('#nav').innerHTML = '<div class="logo"><img src="/logo.svg" alt="164 HQ" height="30"></div>' + TABS.map(([k, n]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${n}${k === 'needs' && nq ? ` <span class="t o">${nq}</span>` : ''}</a>`).join('');
   const m = $('#main');
   if (!D) { m.innerHTML = `<div class="err">${esc(err || 'Loading…')}</div>`; return; }
   const fn = { overview, needs, areas, pipeline, tasks, clients, renewals, content, weekly }[tab] || overview;
