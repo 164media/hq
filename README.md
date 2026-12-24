@@ -18,3 +18,8 @@ default in the newer Cloudflare dashboard). AIRTABLE_BASE is set in the config; 
 
 ## Needs you (added 21 Dec 2026)
 The "Needs you" tab reads the Airtable `Requests` table: form submissions from 164media.co.uk (`/api/lead` in the 164media-site repo), and later automatic previews, edits and monthly items. Buttons set the request Status (Approved, Held, Declined, Done); the automation reads that status. `/api/requests` fetches only that table so the queue is always fresh. The token needs access to the Requests table (same base, so no change).
+
+## Websites tab (added 24 Dec 2026)
+Visits and call, WhatsApp, email and form counts for every site, from the D1 database `stats`. Bind it as `STATS`
+on **both** Pages projects (164media-site, which writes, and hq, which reads); the table creates itself on the first count.
+Sites are named by matching the web address to each client's Domain field. No cookies, no IP addresses, daily totals only.
