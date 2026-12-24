@@ -1,9 +1,9 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const TABS = [['overview','Overview'],['needs','Needs you'],['areas','Areas and goals'],['pipeline','Pipeline'],['tasks','Tasks'],['clients','Clients'],['renewals','Renewals'],['content','Content calendar'],['weekly','Weekly review']];
+const TABS = [['overview','Overview'],['needs','Needs you'],['websites','Websites'],['areas','Areas and goals'],['pipeline','Pipeline'],['tasks','Tasks'],['clients','Clients'],['renewals','Renewals'],['content','Content calendar'],['weekly','Weekly review']];
 const STAGES = ['Lead','Contacted','Replied','Free site in progress','Preview sent','Paying client','Lost'];
 const TSTAT = ['To do','In progress','Waiting','Done'];
-let D = null, view = {}, err = '';
+let D = null, S = null, view = {}, err = '';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = d => d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
@@ -16,6 +16,11 @@ async function load(fresh) {
     if (!r.ok) throw new Error(r.status === 403 ? 'Please log in.' : 'Could not reach the data (' + r.status + ').');
     D = await r.json(); if (D.error) throw new Error(D.error); err = '';
   } catch (e) { err = e.message; }
+  render();
+}
+// Website counts come from their own store, so they load on their own and never hold up the rest.
+async function loadStats() {
+  try { const r = await fetch('/api/stats'); S = r.ok ? await r.json() : { error: r.status }; } catch (e) { S = { error: e.message }; }
   render();
 }
 async function save(table, id, fields) {
@@ -37,7 +42,7 @@ function render() {
   $('#nav').innerHTML = '<div class="logo"><img src="/logo.svg" alt="164 HQ" height="30"></div>' + TABS.map(([k, n]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${n}${k === 'needs' && nq ? ` <span class="t o">${nq}</span>` : ''}</a>`).join('');
   const m = $('#main');
   if (!D) { m.innerHTML = `<div class="err">${esc(err || 'Loading…')}</div>`; return; }
-  const fn = { overview, needs, areas, pipeline, tasks, clients, renewals, content, weekly }[tab] || overview;
+  const fn = { overview, needs, websites, areas, pipeline, tasks, clients, renewals, content, weekly }[tab] || overview;
   m.innerHTML = (err ? `<div class="err">${esc(err)}</div>` : '') + fn(route[1]);
   bind();
   if (tab === 'needs' || tab === 'overview') freshRequests();
@@ -64,6 +69,7 @@ function overview() {
   <div class="c"><div class="l">Leads contacted this week</div><div class="k">${contacted}</div><div class="l">${pl.length} leads in total</div></div>
   <div class="c"><div class="l">Overdue tasks</div><div class="k" style="color:${late.length ? 'var(--warn)' : 'inherit'}">${late.length}</div><div class="l">${t.filter(open).length} open in all</div></div></div>
   ${(D.requests || []).filter(queued).length ? `<div class="c" style="margin-top:14px;border-left:4px solid var(--warn)"><b>${(D.requests || []).filter(queued).length} waiting in <a href="#needs">Needs you</a></b></div>` : ''}
+  ${siteSummary()}
   <div class="grid g2" style="margin-top:14px"><div class="c"><h2>Needs Nathan</h2>${mine.slice(0, 8).map(x => `<div class="r"><span>${esc(x.Task)}</span><span class="t ${x.Due && x.Due < today() ? 'o' : ''}">${x.Due ? fmt(x.Due) : x.Status}</span></div>`).join('') || '<div class="empty">Nothing waiting on you.</div>'}<p class="sub"><a href="#tasks">See all tasks</a></p></div>
   <div style="display:grid;gap:14px"><div class="c"><h2>Coming up</h2>${soon.map(r => `<div class="r"><span>${esc(r.Item)}</span><span class="t w">${fmt(r['Renewal date'])}</span></div>`).join('') || '<div class="empty">No renewals in the next 60 days.</div>'}</div>
   <div class="c"><h2>Pipeline</h2><div class="grid g4" style="gap:8px">${['Lead', 'Contacted', 'Replied', 'Free site in progress'].map(s => `<div style="background:var(--cr);border-radius:8px;padding:10px"><b>${stage(s)}</b><div class="l">${s}</div></div>`).join('')}</div></div></div></div>`;
@@ -89,6 +95,110 @@ function needs() {
     <div class="filters" style="margin-top:10px">${(NEEDS_BTN[r.Type] || NEEDS_BTN.Contact).map(([l, st, cls]) => `<button class="${cls}" data-req="${r.id}" data-to="${st}">${l}</button>`).join('')}</div></div>`;
   return head('Needs you') + (q.map(card).join('') || '<div class="c"><div class="empty">Nothing waiting on you. New applications, previews and changes appear here.</div></div>');
 }
+/* ---------- websites ---------- */
+const OURS = '164media.co.uk';
+const METRICS = ['visit', 'view', 'call', 'whatsapp', 'email', 'form'];
+const hostOf = s => String(s || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[\/?#\s]/)[0];
+const londonDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
+const addDays = (day, n) => new Date(Date.parse(day + 'T12:00Z') + n * 864e5).toISOString().slice(0, 10);
+const num = n => Number(n).toLocaleString('en-GB');
+const contacts = t => t.call + t.whatsapp + t.email + t.form;
+
+// Our site and every client with a domain are listed, even before anyone has visited.
+function siteList() {
+  const names = new Map([[OURS, '164 Media (our site)']]);
+  D.clients.forEach(c => { const h = hostOf(c.Domain); if (h.includes('.')) names.set(h, c.Client); });
+  const known = [...names].map(([host, name]) => ({ host, name }));
+  const other = [...new Set(S.daily.map(r => r.site).concat(S.monthly.map(r => r.site)))].filter(h => !names.has(h)).map(host => ({ host, name: host }));
+  return { known, other };
+}
+function periods() {
+  const t = londonDay(), p = view.period || '30';
+  if (p === '30') return { from: addDays(t, -29), to: t, pFrom: addDays(t, -59), pTo: addDays(t, -30), label: 'the 30 days before' };
+  const first = t.slice(0, 8) + '01', lastEnd = addDays(first, -1), lastFirst = lastEnd.slice(0, 8) + '01';
+  if (p === 'month') {
+    const same = addDays(lastFirst, Number(t.slice(8)) - 1);
+    return { from: first, to: t, pFrom: lastFirst, pTo: same > lastEnd ? lastEnd : same, label: 'the same days last month' };
+  }
+  const beforeEnd = addDays(lastFirst, -1);
+  return { from: lastFirst, to: lastEnd, pFrom: beforeEnd.slice(0, 8) + '01', pTo: beforeEnd, label: 'the month before' };
+}
+function totals(hosts, from, to) {
+  const t = Object.fromEntries(METRICS.map(m => [m, 0])); t.sources = {};
+  S.daily.forEach(r => {
+    if (!hosts.has(r.site) || r.day < from || r.day > to) return;
+    t[r.metric] += r.n;
+    if (r.metric === 'visit') t.sources[r.source] = (t.sources[r.source] || 0) + r.n;
+  });
+  return t;
+}
+const SOURCE = { google: 'Google', bing: 'Bing', facebook: 'Facebook', instagram: 'Instagram', direct: 'Typed in or messaged', other: 'Other websites' };
+function change(now, before, comparable) {
+  if (!comparable || !before) return '<span class="sub">–</span>';
+  const p = Math.round((now - before) / before * 100);
+  return p === 0 ? 'same' : (p > 0 ? '▲ ' : '▼ ') + Math.abs(p) + '%';
+}
+function statsProblem() {
+  if (!S) return 'Loading website numbers…';
+  if (S.error) return 'Could not load website numbers. Press Refresh to try again.';
+  if (!S.ready) return 'Counting is not switched on yet: the STATS database needs connecting in Cloudflare.';
+  return '';
+}
+function siteRows(list, P) {
+  const comparable = S.since && S.since <= P.pFrom;
+  return list.map(s => {
+    const h = new Set([s.host]), t = totals(h, P.from, P.to), b = totals(h, P.pFrom, P.pTo);
+    const top = Object.entries(t.sources).sort((a, c) => c[1] - a[1])[0];
+    return { ...s, t, delta: change(t.visit, b.visit, comparable), top: top ? SOURCE[top[0]] || top[0] : '–' };
+  }).sort((a, b) => b.t.visit - a.t.visit);
+}
+function siteTable(rows) {
+  const cells = r => `<td>${num(r.t.visit)}</td><td>${r.delta}</td><td>${num(r.t.view)}</td><td>${num(r.t.call)}</td><td>${num(r.t.whatsapp)}</td><td>${num(r.t.email)}</td><td>${num(r.t.form)}</td><td><b>${num(contacts(r.t))}</b></td><td>${r.t.visit ? Math.round(contacts(r.t) / r.t.visit * 100) + '%' : '–'}</td><td>${esc(r.top)}</td>`;
+  return `<div class="tw"><table><thead><tr><th>Website</th><th>Visits</th><th>Change</th><th>Pages viewed</th><th>Call taps</th><th>WhatsApp taps</th><th>Email taps</th><th>Forms sent</th><th>Contacts</th><th>Contact rate</th><th>Most visits from</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><th><a href="https://${esc(r.host)}" target="_blank" rel="noopener">${esc(r.name)}</a></th>${cells(r)}</tr>`).join('')}</tbody></table></div>`;
+}
+function dayChart(hosts, P) {
+  const days = []; for (let d = P.from; d <= P.to; d = addDays(d, 1)) days.push(d);
+  const v = days.map(d => totals(hosts, d, d).visit), max = Math.max(1, ...v);
+  return `<div class="c" style="margin-top:14px"><h2>Visits per day, all websites</h2><div class="l">Busiest day: ${num(Math.max(0, ...v))}</div>
+    <div class="days">${days.map((d, i) => `<div title="${fmt(d)}: ${v[i]} visit${v[i] === 1 ? '' : 's'}"><i style="height:${v[i] ? Math.max(3, v[i] / max * 100) : 0}%"></i></div>`).join('')}</div>
+    <div class="ends l"><span>${fmt(P.from)}</span><span>${fmt(P.to)}</span></div></div>`;
+}
+function websites() {
+  const bad = statsProblem();
+  if (bad) return head('Websites') + `<div class="c"><div class="empty">${esc(bad)}</div></div>`;
+  const P = periods(), { known, other } = siteList(), hosts = new Set(known.map(s => s.host));
+  const all = totals(hosts, P.from, P.to);
+  const tiles = [['Visits', all.visit], ['Call taps', all.call], ['WhatsApp taps', all.whatsapp], ['Forms sent', all.form]];
+  const pick = [['30', 'Last 30 days'], ['month', 'This month'], ['last', 'Last month']].map(([k, n]) => `<button class="${(view.period || '30') === k ? '' : 'ghost'}" data-period="${k}">${n}</button>`).join('');
+  const others = siteRows(other, P).filter(r => r.t.visit || contacts(r.t));
+  return head('Websites') + `<div class="filters">${pick}</div>
+    <div class="grid g4">${tiles.map(([l, n]) => `<div class="c"><div class="l">${l}</div><div class="k">${num(n)}</div></div>`).join('')}</div>
+    <div class="c" style="margin-top:14px"><h2>Every website</h2>${siteTable(siteRows(known, P))}
+    <p class="sub">${S.since ? 'Counting since ' + fmt(S.since) + ' ' + S.since.slice(0, 4) + '.' : 'Nothing counted yet.'} Change compares visits with ${P.label}. A call tap means someone pressed the call button, not that the call was answered.</p></div>
+    ${dayChart(hosts, P)}
+    ${others.length ? `<div class="c" style="margin-top:14px"><h2>Addresses not matched to a client</h2>${siteTable(others)}<p class="sub">To name one, put its web address in that client's Domain field.</p></div>` : ''}`;
+}
+function siteSummary() {
+  if (statsProblem()) return '';
+  const { known } = siteList(), t = totals(new Set(known.map(s => s.host)), addDays(londonDay(), -29), londonDay());
+  return `<a class="c" href="#websites" style="display:block;margin-top:14px;text-decoration:none"><h2>Websites, last 30 days</h2>${num(t.visit)} visits · ${num(contacts(t))} contacts (call, WhatsApp and email taps, and forms sent)</a>`;
+}
+// Month by month for one client, for their report.
+function siteMonths(c) {
+  const host = hostOf(c.Domain);
+  if (!host.includes('.')) return '';
+  const card = body => `<div class="c"><h2>Website numbers</h2>${body}</div>`;
+  const bad = statsProblem();
+  if (bad) return card(`<div class="empty">${esc(bad)}</div>`);
+  const by = {};
+  S.monthly.filter(r => r.site === host).forEach(r => { (by[r.month] = by[r.month] || Object.fromEntries(METRICS.map(m => [m, 0])))[r.metric] += r.n; });
+  const months = Object.keys(by).sort().reverse();
+  if (!months.length) return card('<div class="empty">Nothing counted yet.</div>');
+  const name = m => new Date(m + '-15T12:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  return card(`<div class="tw"><table><thead><tr><th>Month</th><th>Visits</th><th>Call taps</th><th>WhatsApp</th><th>Email</th><th>Forms</th></tr></thead><tbody>${months.map(m => `<tr><th>${name(m)}</th><td>${num(by[m].visit)}</td><td>${num(by[m].call)}</td><td>${num(by[m].whatsapp)}</td><td>${num(by[m].email)}</td><td>${num(by[m].form)}</td></tr>`).join('')}</tbody></table></div>`);
+}
+
 function areas() {
   return head('Areas and goals') + `<div class="grid g3">${D.areas.map(a => {
     const ts = D.tasks.filter(t => t.Area === a.Area), dn = ts.filter(t => !open(t)).length;
@@ -129,7 +239,7 @@ function clients(id) {
     ${[['Status', c.Status], ['Plan', c.Plan], ['Monthly price', c['Monthly price'] ? money(c['Monthly price']) : ''], ['Domain', c.Domain], ['Contact', c.Contact], ['Add-ons', c['Add-ons']]].map(([a, b]) => b ? `<div class="r"><span class="l">${a}</span><span>${esc(b)}</span></div>` : '').join('')}
     ${c['Drive folder'] ? `<p><a href="${esc(c['Drive folder'])}" target="_blank" rel="noopener">Open Drive folder</a></p>` : ''}${c.Baseline ? `<h2>Starting numbers</h2><p>${esc(c.Baseline)}</p>` : ''}${c.Notes ? `<h2>Notes</h2><p>${esc(c.Notes)}</p>` : ''}
     <p class="sub">Links only here. Passwords stay in Bitwarden.</p></div>
-    <div style="display:grid;gap:14px"><div class="c"><h2>This client's tasks</h2>${rel(D.tasks).map(t => `<div class="r"><span>${esc(t.Task)}</span><span class="t">${esc(t.Status)}</span></div>`).join('') || '<div class="empty">None yet.</div>'}</div>
+    <div style="display:grid;gap:14px">${siteMonths(c)}<div class="c"><h2>This client's tasks</h2>${rel(D.tasks).map(t => `<div class="r"><span>${esc(t.Task)}</span><span class="t">${esc(t.Status)}</span></div>`).join('') || '<div class="empty">None yet.</div>'}</div>
     <div class="c"><h2>Monthly work</h2>${rel(D.work).map(w => `<div class="r"><span>${esc(w.Deliverable)}</span><span class="t">${esc(w.Status || '')}</span></div>`).join('') || '<div class="empty">None yet.</div>'}</div>
     <div class="c"><h2>Renewals</h2>${rel(D.renewals).map(r => `<div class="r"><span>${esc(r.Item)}</span><span class="t w">${fmt(r['Renewal date'])}</span></div>`).join('') || '<div class="empty">None yet.</div>'}</div></div></div>`;
   }
@@ -150,7 +260,8 @@ function weekly() {
 }
 
 function bind() {
-  document.querySelectorAll('[data-act=refresh]').forEach(b => b.onclick = () => { b.textContent = 'Refreshing…'; load(true); });
+  document.querySelectorAll('[data-act=refresh]').forEach(b => b.onclick = () => { b.textContent = 'Refreshing…'; loadStats(); load(true); });
+  document.querySelectorAll('[data-period]').forEach(b => b.onclick = () => { view.period = b.dataset.period; render(); });
   document.querySelectorAll('[data-stage]').forEach(s => s.onchange = async () => {
     const id = s.dataset.stage; patchLocal('pipeline', id, { Stage: s.value }); render();
     const f = { Stage: s.value }; if (s.value === 'Contacted') { f['Last contacted'] = today(); patchLocal('pipeline', id, f); }
@@ -171,3 +282,4 @@ function bind() {
 }
 addEventListener('hashchange', render);
 load();
+loadStats();
